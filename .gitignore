@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+
+# Secrets — never commit
+.env
+
+# Personal data — hers and yours.
+# data/ holds runtime state incl. memory.db (facts about real people);
+# voices/ holds voice recordings. READMEs are the only committed files.
+# NOTE: gitignore has no inline comments — keep patterns on bare lines.
+data/*
+!data/README.md
+*.db
+voices/*
+!voices/README.md
+
+# Local / disposable
+voice_samples/
+.vscode/

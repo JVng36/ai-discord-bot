@@ -1,0 +1,20 @@
+[project]
+name = "aidiscorder"
+version = "0.1.0"
+description = "An AI VTuber that lives in Discord — reads channels and DMs, replies with a Claude brain."
+requires-python = ">=3.10"
+dependencies = [
+    "discord.py[voice]>=2.4",   # [voice] pulls PyNaCl + davey (DAVE E2EE)
+    "anthropic>=0.100",
+    "python-dotenv>=1.0",
+    "aiohttp>=3.9",
+    "edge-tts>=6.1",
+]
+
+[project.optional-dependencies]
+# Local voice cloning. NOTE: RTX 50-series needs the CUDA 12.8+ torch build,
+# installed AFTER this group (see SETUP.md Part 10):
+#   pip install --upgrade torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+clone = [
+    "chatterbox-tts>=0.1.7",
+]
