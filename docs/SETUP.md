@@ -254,6 +254,45 @@ Reference recording tips: quiet room, one speaker, no music, natural pace.
 If the engine errors or its server is down, she falls back to silence in the
 VC — text replies always still work.
 
+## Part 11 — Switching the brain provider (optional)
+
+By default her replies come from the Claude API. The brain is pluggable —
+every alternative speaks the same OpenAI-compatible HTTP format, so switching
+is just config:
+
+| `BRAIN_PROVIDER` | Needs in `.env` | Default model | Get a key at |
+|---|---|---|---|
+| `anthropic` (default) | `ANTHROPIC_API_KEY` | `claude-opus-4-8` | [platform.claude.com](https://platform.claude.com) |
+| `openai` | `OPENAI_API_KEY` | `gpt-5-mini` | [platform.openai.com](https://platform.openai.com) |
+| `grok` | `XAI_API_KEY` | `grok-4` | [console.x.ai](https://console.x.ai) |
+| `gemini` | `GEMINI_API_KEY` | `gemini-2.5-flash` | [aistudio.google.com](https://aistudio.google.com) |
+| `ollama` | nothing — free, local | your `ROUTER_MODEL` | n/a (reuses `OLLAMA_URL`) |
+| `custom` | `BRAIN_BASE_URL` + `BRAIN_MODEL` (+ `BRAIN_API_KEY` if the server wants one) | — | n/a (LM Studio, vLLM, any OpenAI-compatible server) |
+
+`BRAIN_MODEL` overrides the default model for any provider (providers rename
+models over time — if the default 404s, their error message names the fix).
+
+Three ways to switch, one per layer:
+
+```powershell
+# durable: .env
+BRAIN_PROVIDER=ollama
+
+# one run: CLI flag
+.venv\Scripts\python -m bot.main --brain openai:gpt-5-mini
+
+# live, mid-conversation (owner only): great for A/B-ing providers
+!model grok
+!model ollama qwen2.5:latest
+!model anthropic          # back to default
+```
+
+`!model` alone shows the active brain; `!status` includes it too. Notes:
+runtime swaps don't persist (a restart boots `.env`'s `BRAIN_PROVIDER`), the
+persona/history/memory/voice all stay put across a swap, and the router +
+memory extractor **always** run on Ollama regardless of brain choice — this
+setting only changes who writes her replies.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -264,8 +303,10 @@ VC — text replies always still work.
 | `discord.errors.LoginFailure: Improper token` | Token is wrong, has stray whitespace, or was reset since you copied it. Reset Token again and re-paste. |
 | Bot is online but never replies | 1) Check she has View Channels + Send Messages in that specific channel (channel-level permission overrides can block her). 2) Check you're actually triggering her (mention/name/reply/DM). 3) Check the terminal — a `suppressed response` log line means a cooldown or the kill switch (`!wake`). |
 | DMs fail: Clyde says "Your message could not be delivered" | Discord authorizes bot DMs through your shared server's privacy setting. Right-click the server icon → **Privacy Settings** → enable **Direct Messages** ("Allow direct messages from server members"), then retry. Also check User Settings → Privacy & Safety if it persists. This is a Discord-side block — the bot process never sees the message. |
-| Replies with "ow. something in my head just broke" | Claude API error — check the terminal log line above it. `401` = bad `ANTHROPIC_API_KEY`; `400` = report it, likely a code issue. |
-| Replies with "brain's overheating" | Anthropic rate limit — she recovers on her own; it's the in-character fallback. |
+| Replies with "ow. something in my head just broke" | Brain API error — check the terminal log line above it. `401` = bad/missing API key for the active provider; `404` with a model name = that provider renamed its models, set `BRAIN_MODEL` to a current one; `400` = report it, likely a code issue. |
+| Replies with "brain's overheating" | The brain provider rate-limited us — she recovers on her own; it's the in-character fallback. |
+| Replies with "can't reach my brain right now" | The brain endpoint is unreachable. `BRAIN_PROVIDER=ollama`/`custom`: the local server isn't running (or `BRAIN_BASE_URL` is wrong — it needs the `/v1` suffix for most local servers). Cloud providers: check your internet. |
+| `brain config: BRAIN_PROVIDER=... needs ..._API_KEY in .env` at startup (or "can't switch:" from `!model`) | The chosen provider's key is missing — add the env var it names to `.env` (see the Part 11 table) and restart. |
 | Log says `router unreachable ... degrading to mention-only gating` | Ollama isn't running or the model isn't pulled. `ollama list` to check, `ollama pull qwen2.5:latest` to fix. The bot keeps working on triggers meanwhile. |
 | She never jumps in uninvited | 1) Check the router log line at startup. 2) She's deliberately picky (max one jump-in per channel per minute, and IGNORE is her default when unsure). 3) Thinking models (qwen3, deepseek-r1) as `ROUTER_MODEL` parse as IGNORE — use qwen2.5. |
 | She doesn't remember things about people | Memory needs Ollama (same model as the router) and only learns from exchanges she participated in. Check the terminal for `remembered about ...` lines, and `!facts @user` to audit what's stored. Trivia/moods are deliberately not stored — only durable personal facts. |

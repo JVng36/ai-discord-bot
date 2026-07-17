@@ -17,7 +17,7 @@ from pathlib import Path
 import discord
 
 from bot import config
-from bot.brain import Brain
+from bot.brain import Brain, make_brain
 from bot.extractor import Extractor
 from bot.facts import FactStore
 from bot.memory import ChannelHistory
@@ -43,6 +43,27 @@ def voice_spec(persona: Persona) -> VoiceSpec:
         ref=ref,
         ref_text=persona.voice_ref_text,
         url=persona.voice_url,
+    )
+
+
+def build_brain(provider: str, model: str = "") -> Brain:
+    """Construct a brain, wiring config defaults for the chosen provider.
+
+    BRAIN_MODEL/BRAIN_BASE_URL/BRAIN_API_KEY from .env belong to the
+    CONFIGURED provider (plus "custom", which always needs them) — a runtime
+    !model swap to a different preset must not inherit them, or a model name
+    from one provider gets sent to another.
+    """
+    overrides = provider in (config.BRAIN_PROVIDER, "custom")
+    return make_brain(
+        provider,
+        model or (config.BRAIN_MODEL if overrides else ""),
+        config.MAX_RESPONSE_TOKENS,
+        ollama_url=config.OLLAMA_URL,
+        ollama_model=config.ROUTER_MODEL,
+        base_url=config.BRAIN_BASE_URL if overrides else "",
+        api_key=config.BRAIN_API_KEY if overrides else "",
+        timeout_seconds=config.BRAIN_TIMEOUT_SECONDS,
     )
 
 
@@ -119,6 +140,7 @@ class VtuberClient(discord.Client):
             self.facts.close()
         if self.voicebox is not None:
             await self.voicebox.close()
+        await self.brain.close()
         await super().close()
 
     async def on_ready(self):
@@ -156,10 +178,12 @@ class VtuberClient(discord.Client):
                 memory = f", memory: {total} facts on {people} people"
             await message.channel.send(
                 f"{self.persona.name} ({self.persona_path.name}): {state}, "
-                f"model={config.MODEL}{memory}"
+                f"brain={self.brain.label}{memory}"
             )
         elif cmd == "!persona":
             await self.switch_persona(message, parts[1:])
+        elif cmd == "!model":
+            await self.switch_model(message, parts[1:])
         elif cmd == "!facts":
             await self.show_facts(message)
         elif cmd == "!forget":
@@ -291,6 +315,32 @@ class VtuberClient(discord.Client):
             f"PERSONA={config.PERSONA} from .env)"
         )
         await self.warn_if_voice_backend_down(message.channel)
+
+    async def switch_model(self, message: discord.Message, args: list[str]) -> None:
+        """!model [provider [model]] — inspect or hot-swap the brain.
+
+        Unlike !persona, history is NOT cleared: same character, and keeping
+        the conversation makes providers directly comparable mid-chat.
+        """
+        if not args:
+            await message.channel.send(
+                f"brain: {self.brain.label}. providers: anthropic, openai, "
+                f"grok, gemini, ollama, custom — swap with !model <provider> [model]"
+            )
+            return
+        try:
+            brain = build_brain(args[0].lower(), args[1] if len(args) > 1 else "")
+        except ValueError as e:
+            await message.channel.send(f"can't switch: {e}")
+            return
+        brain.set_system_prompt(self.persona.system_prompt)
+        old, self.brain = self.brain, brain
+        await old.close()
+        log.info("brain swapped to %s", brain.label)
+        await message.channel.send(
+            f"brain swapped to {brain.label} (a restart reverts to "
+            f"BRAIN_PROVIDER={config.BRAIN_PROVIDER} from .env)"
+        )
 
     async def on_message(self, message: discord.Message):
         if message.author == self.user:
@@ -429,11 +479,23 @@ def run():
         "--persona", metavar="NAME",
         help="boot persona/<NAME>.md for this run (overrides PERSONA in .env)",
     )
+    parser.add_argument(
+        "--brain", metavar="PROVIDER[:MODEL]",
+        help="brain for this run, e.g. --brain ollama or --brain openai:gpt-5-mini "
+             "(overrides BRAIN_PROVIDER/BRAIN_MODEL in .env)",
+    )
     args = parser.parse_args()
 
     if args.persona:
         config.PERSONA = args.persona
         config.PERSONA_PATH = config.PERSONA_DIR / f"{args.persona}.md"
+    if args.brain:
+        provider, _, model = args.brain.partition(":")
+        if model:
+            config.BRAIN_MODEL = model
+        elif provider.lower() != config.BRAIN_PROVIDER.lower():
+            config.BRAIN_MODEL = ""  # a leftover BRAIN_MODEL names the .env provider's model
+        config.BRAIN_PROVIDER = provider.lower()
 
     level = "DEBUG" if args.debug else config.LOG_LEVEL
     logging.basicConfig(
@@ -450,11 +512,12 @@ def run():
             "persona/<PERSONA>.md)", config.PERSONA_PATH, config.PERSONA,
         )
         sys.exit(1)
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    if config.BRAIN_PROVIDER == "anthropic" and not os.environ.get("ANTHROPIC_API_KEY"):
         log.warning(
             "ANTHROPIC_API_KEY not set — the brain will fail unless another "
             "Anthropic credential source is configured."
         )
+    # (Other providers fail fast below: make_brain raises if their key is missing.)
 
     intents = discord.Intents.default()
     intents.message_content = True
@@ -508,9 +571,17 @@ def run():
     else:
         log.info("voice disabled via VOICE_ENABLED")
 
+    try:
+        brain = build_brain(config.BRAIN_PROVIDER)
+    except ValueError as e:
+        log.error("brain config: %s", e)
+        sys.exit(1)
+    brain.set_system_prompt(persona.system_prompt)
+    log.info("brain: %s", brain.label)
+
     client = VtuberClient(
         persona=persona,
-        brain=Brain(persona.system_prompt, config.MODEL, config.MAX_RESPONSE_TOKENS),
+        brain=brain,
         history=ChannelHistory(config.HISTORY_LENGTH),
         safety=Safety(
             config.USER_COOLDOWN_SECONDS,

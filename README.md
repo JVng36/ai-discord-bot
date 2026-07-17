@@ -7,18 +7,21 @@ plan, [docs/SETUP.md](docs/SETUP.md) for installation,
 (tokens, prompt caching, etc.), and [docs/ROADMAP.md](docs/ROADMAP.md) for
 deferred/future work.
 
-**Current state: Phase 4** — responds to @mentions, DMs, replies, and her
+**Current state: Phase 4+** — responds to @mentions, DMs, replies, and her
 name; jumps into open conversations uninvited via a local router (Ollama) or
 drops emoji reactions; **remembers people long-term** (durable facts in
 `memory.db`, woven into replies when those people are around); and **speaks**
 — `!join` a voice channel and she reads her replies aloud through pluggable
 TTS engines: the free edge-tts catalog, **Chatterbox** (local voice cloning
 from a ~15s sample, runs on your GPU), or **GPT-SoVITS** (local cloning
-server). Each persona picks its own voice/engine in its frontmatter.
-Requires [Ollama](https://ollama.com) (router + memory) and ffmpeg on PATH
-(voice); Chatterbox additionally needs `chatterbox-tts` + CUDA torch (see
-[docs/SETUP.md](docs/SETUP.md) Part 10). She degrades gracefully without any
-of them.
+server). Each persona picks its own voice/engine in its frontmatter. The
+**brain is pluggable too**: Claude by default, or any OpenAI-compatible
+provider — OpenAI, Grok, Gemini, a local Ollama model, or your own server
+(LM Studio, vLLM) — via `BRAIN_PROVIDER` in `.env` or `!model` live (see
+[docs/SETUP.md](docs/SETUP.md) Part 11). Requires [Ollama](https://ollama.com)
+(router + memory) and ffmpeg on PATH (voice); Chatterbox additionally needs
+`chatterbox-tts` + CUDA torch (see [docs/SETUP.md](docs/SETUP.md) Part 10).
+She degrades gracefully without any of them.
 
 ## Setup
 
@@ -49,6 +52,7 @@ Short version:
 .venv\Scripts\python -m bot.main                        # normal
 .venv\Scripts\python -m bot.main --debug                # + router IGNORE verdicts
 .venv\Scripts\python -m bot.main --persona wren         # boot a different character
+.venv\Scripts\python -m bot.main --brain ollama         # different brain (free, local)
 ```
 
 Settings layering: defaults in [bot/config.py](bot/config.py) (the constants
@@ -64,6 +68,8 @@ shell env vars → CLI flags (one-off runs).
 | `!status`| Report active persona, state, and model |
 | `!persona` | Show active persona and list available ones |
 | `!persona <name>` | Hot-swap to `persona/<name>.md` — clears chat memory (prevents voice bleed between characters); a restart reverts to `.env`'s `PERSONA` |
+| `!model` | Show the active brain and available providers |
+| `!model <provider> [model]` | Hot-swap the brain (e.g. `!model grok`, `!model ollama qwen2.5:latest`) — persona/history/memory stay put; a restart reverts to `.env`'s `BRAIN_PROVIDER` |
 | `!facts` | Memory summary (how much she knows) |
 | `!facts @user` | Audit everything she remembers about someone, with fact IDs |
 | `!forget <id>` / `!forget @user` | Delete one fact / everything about a user |
@@ -98,7 +104,7 @@ warning from the router test is expected):
 ```
 bot/
 ├── main.py      # discord.py client, gating, owner commands
-├── brain.py     # Claude API call (persona + facts + history → reply)
+├── brain.py     # the reply engine — Claude native, or any OpenAI-compatible provider
 ├── router.py    # Ollama gate: RESPOND / IGNORE / REACT for uninvited jump-ins
 ├── extractor.py # Ollama fact extraction after she engages (background)
 ├── facts.py     # SQLite long-term memory (memory.db)

@@ -2,7 +2,7 @@
 
 An AI VTuber (Neuro-sama-like) that lives in **Discord** instead of Twitch chat: reads server channels and DMs, replies in text, and (later) speaks in voice channels.
 
-> **Status**: Phases 1–4 complete and live-verified as of 2026-07-15 — she talks (triggers + Claude brain), chooses (Ollama router, per-persona instincts), remembers (SQLite facts), and speaks (three TTS engines: edge-tts / Chatterbox / GPT-SoVITS, one per current persona). All deferred/future work is tracked in **[ROADMAP.md](ROADMAP.md)** — headline item: voice input (her hearing the VC).
+> **Status**: Phases 1–4 complete and live-verified as of 2026-07-15 — she talks (triggers + Claude brain), chooses (Ollama router, per-persona instincts), remembers (SQLite facts), and speaks (three TTS engines: edge-tts / Chatterbox / GPT-SoVITS, one per current persona). 2026-07-16: the brain is provider-pluggable — Anthropic (default) or any OpenAI-compatible API (OpenAI / Grok / Gemini / local Ollama / custom server) via `BRAIN_PROVIDER` or `!model`. All deferred/future work is tracked in **[ROADMAP.md](ROADMAP.md)** — headline item: voice input (her hearing the VC).
 
 ---
 
@@ -14,6 +14,7 @@ An AI VTuber (Neuro-sama-like) that lives in **Discord** instead of Twitch chat:
 | Primary output | **Discord-native first** | Text replies + speaking in voice channels. Discord bots cannot stream video, so a visible avatar requires an external stream (VTube Studio + OBS → Twitch/YouTube) — deferred to a later phase. Brain stays decoupled from outputs so this can be added without rework. |
 | Language/stack | **Python + discord.py 2.x** | Fast iteration; huge AI/ML ecosystem if local models, vision, or audio processing move in-process later. Voice playback supported (PyNaCl + FFmpeg). |
 | LLM strategy | **Hybrid** | Local model (Ollama) as the free high-volume "should I respond?" gate; Claude API (`claude-opus-4-8`) for the responses people actually see. |
+| Brain providers (2026-07-16) | **Two engines: Anthropic-native + one OpenAI-compatible client** | Every non-Anthropic target — OpenAI, Grok (xAI), Gemini, local Ollama, LM Studio/vLLM — speaks the same de-facto-standard `/chat/completions` HTTP format, so ONE aiohttp class covers them all (no per-provider SDKs, no new dependencies). Anthropic keeps a native SDK path because `cache_control` and adaptive thinking don't exist in the compat dialect. Selected by `BRAIN_PROVIDER` (or `!model` at runtime, `--brain` per-run); misconfig fails fast at startup with a fix-it message, while runtime API failures map to in-character fallback lines. The router/extractor stay on Ollama regardless — the free judgment layer is independent of which brain writes replies. |
 
 ---
 
@@ -50,7 +51,8 @@ Text reply        [Phase 2] TTS → voice channel playback
 - Runs fine on a modest GPU; even CPU is acceptable (~1s) for a gate.
 - Hard rules bypass the model entirely: @mentions of her name, DMs, and replies to her own messages always go to the brain.
 
-### Brain — Claude API (`claude-opus-4-8`)
+### Brain — Claude API (`claude-opus-4-8`) by default, provider-pluggable
+- **Pluggable engines** (`make_brain()` in bot/brain.py): `anthropic` (native SDK — the notes below) or any OpenAI-compatible endpoint (`openai` / `grok` / `gemini` / `ollama` / `custom`). The compat engines put persona + facts in a single system message; those providers cache long prompt prefixes automatically, no marker needed.
 - **Personality = one big cached system prompt.** Gotcha: Opus 4.8's minimum cacheable prefix is **4096 tokens** — a short persona prompt silently won't cache. A rich character sheet (backstory, speech patterns, running bits, example exchanges) easily clears 4K and then costs ~0.1× per request via `cache_control: {"type": "ephemeral"}`. Keep it byte-stable — no timestamps or per-request values interpolated into it.
 - **Adaptive thinking** (`thinking={"type": "adaptive"}`) — thinks a little on hard questions, not at all on banter.
 - Opus 4.8 does not accept `temperature` — personality variance comes from the prompt, which works better for a consistent character anyway.

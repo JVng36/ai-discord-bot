@@ -69,6 +69,11 @@ personas' "you can't hear anyone yet" lines need updating when this lands.
 - **Chatterbox model reloads on every persona swap** (~13s first line after
   each `!persona`). Fix if annoying: cache the loaded model at module level
   instead of per-engine-instance.
+- **Per-persona brains** — a character could pin its own brain via
+  frontmatter (`brain: ollama` for a deliberately-scuffed local character,
+  premium brain for the main one). The plumbing exists (`main.build_brain()`
+  already takes provider+model; `!persona` would call it like `!model`
+  does). Deferred until a character actually wants it.
 
 ## 5. Housekeeping
 
@@ -77,5 +82,6 @@ personas' "you can't hear anyone yet" lines need updating when this lands.
 - SoVITS server could auto-start with Windows (Task Scheduler →
   `tools/start-sovits.ps1`) if starting it manually gets old.
 - `voice_samples/` audition files are disposable once voices are settled.
-- Repo has no git history yet — `git init` + first commit would preserve
-  today's work (everything sensitive is already gitignored).
+- Repo is committed on `main` (sensitive files verified gitignored). Still
+  open: a LICENSE file (MIT?) if the GitHub repo is meant to be usable by
+  others.

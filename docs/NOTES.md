@@ -257,6 +257,55 @@ indefinitely; after a quiet spell the next message pays the 1.25× write once.
   per utterance — plus outbound calls to Anthropic (and Microsoft, for
   edge-voiced personas).
 
+## One wire format, many brains: the OpenAI-compatible API
+
+- **The accident that became a standard.** OpenAI shipped its
+  `/v1/chat/completions` HTTP endpoint first, everyone wrote code against it,
+  so every later player just spoke the same dialect: Grok serves it at
+  `api.x.ai/v1`, Gemini at `generativelanguage.googleapis.com/v1beta/openai`,
+  Ollama at `localhost:11434/v1`, and desktop tools like LM Studio and vLLM
+  too. It's a de-facto standard nobody governs — like QWERTY.
+- **Consequence: a "provider" is just three strings.** Base URL + API key +
+  model name. The request body is identical everywhere:
+
+  ```json
+  POST {base_url}/chat/completions        (Authorization: Bearer {key})
+  {"model": "...", "max_tokens": 4096,
+   "messages": [{"role": "system", "content": "<persona + facts>"},
+                {"role": "user", "content": "Jay: hey"}]}
+  ```
+
+  That's why `bot/brain.py` needs only ONE `OpenAIChatBrain` class to cover
+  OpenAI, Grok, Gemini, Ollama, and any custom server — `make_brain()` just
+  fills in the three strings from a preset table. Adding a future provider
+  that speaks the dialect = one line in `_PRESETS`.
+- **Why Anthropic keeps its own native engine**: the compat dialect is a
+  lowest common denominator. Anthropic-specific features have no place to go
+  in it — the `cache_control` breakpoint (manual prompt caching) and
+  `thinking={"type": "adaptive"}` don't exist there. Roles differ subtly
+  too: Anthropic takes `system` as a separate parameter (a list of blocks —
+  that's where the facts block rides); OpenAI-style takes it as the first
+  message in the list. So: native SDK where the features matter, one generic
+  client for everyone else.
+- **Caching without cache_control**: OpenAI/Grok/Gemini cache long prompt
+  prefixes *automatically* (typically 1024+ tokens) — no marker, no code.
+  Same rule applies as ours though: the cacheable part must come first and
+  stay byte-stable, which is why facts are appended at the END of the system
+  message.
+- **Dialect drift exists at the edges.** Example met in this code: OpenAI's
+  reasoning models rejected `max_tokens` and demand `max_completion_tokens`
+  (same meaning, new name); other providers still want the old name. The
+  engine sends the old name and retries once with the new one if the error
+  mentions it — the cost of a standard nobody governs.
+- **Same message, different brains**: because history (`to_api_messages`) and
+  persona are provider-neutral strings, `!model grok` mid-conversation keeps
+  the same character, memory, and context — only the writer changes. That
+  also makes live A/B tests trivial (ask a question, `!model`, ask again).
+- This slots into the "three ways to consume a model" table: `openai`/
+  `grok`/`gemini` are cloud APIs (their datacenter, your key), `ollama`/
+  `custom` are local servers (your GPU, free, private) — all through the
+  same wire format, so the bot can't tell the difference.
+
 ## Why switching personas clears chat history
 
 - The model treats its own prior assistant turns in the history as examples
@@ -291,8 +340,8 @@ editing a file for a temporary experiment and forgetting to change it back.
 ## .env conventions
 
 - Lines starting with `#` are ignored — the commented entries (`# PERSONA=byte`,
-  `# MODEL=...`) are *documentation of available overrides and their defaults*,
-  not dead config.
+  `# BRAIN_PROVIDER=anthropic`) are *documentation of available overrides and
+  their defaults*, not dead config.
 - Every optional setting has a fallback in `bot/config.py`
   (`os.environ.get("PERSONA", "byte")`), so commented-out and
   uncommented-with-the-default-value behave identically.

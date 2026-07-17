@@ -103,10 +103,10 @@ assert s.check(444) == "global rate limit"
 s.asleep = True
 assert s.check(555) == "asleep"
 
-# 4b. Persona swap plumbing: Brain.set_system_prompt + ChannelHistory.clear
-from bot.brain import Brain
+# 4b. Persona swap plumbing: set_system_prompt + ChannelHistory.clear
+from bot.brain import AnthropicBrain
 
-b = Brain.__new__(Brain)  # skip __init__ (avoids constructing the API client)
+b = AnthropicBrain.__new__(AnthropicBrain)  # skip __init__ (avoids constructing the API client)
 b.set_system_prompt("You are Test.")
 assert b._system[0]["text"] == "You are Test."
 assert b._system[0]["cache_control"] == {"type": "ephemeral"}
@@ -179,8 +179,8 @@ hp.record(7, "Byte", "yo", is_bot=True)
 hp.record(7, "Sarah", "hey", is_bot=False, author_id=222)
 assert hp.participants(7) == {"jay": (111, "Jay"), "sarah": (222, "Sarah")}
 
-# 5e. Brain facts injection: second system block, cached persona untouched
-b2 = Brain.__new__(Brain)
+# 5e. Anthropic facts injection: second system block, cached persona untouched
+b2 = AnthropicBrain.__new__(AnthropicBrain)
 b2.set_system_prompt("PERSONA")
 assert b2._build_system(None) is b2._system, "no facts -> untouched system"
 sys2 = b2._build_system("FACTS")
@@ -295,6 +295,95 @@ with tempfile.TemporaryDirectory() as td2:
     assert cp.voice_ref == "C:/refs/me.wav"
     assert cp.voice_ref_text == "hello there, this is my reference clip"
     assert cp.voice_url == "http://127.0.0.1:9880"
+
+# 5g. Brain factory: one engine per provider family, fail-fast on bad config
+import os
+
+from bot.brain import OpenAIChatBrain, make_brain
+
+_added_key = "ANTHROPIC_API_KEY" not in os.environ
+if _added_key:
+    os.environ["ANTHROPIC_API_KEY"] = "smoke-placeholder"  # SDK wants one to construct
+ab = make_brain("anthropic", "", 4096)
+assert isinstance(ab, AnthropicBrain)
+assert ab.label == "anthropic:claude-opus-4-8", "empty model -> provider default"
+asyncio.run(ab.close())
+if _added_key:
+    del os.environ["ANTHROPIC_API_KEY"]
+
+ob = make_brain("openai", "", 4096, api_key="k")
+assert isinstance(ob, OpenAIChatBrain)
+assert ob._base_url == "https://api.openai.com/v1"
+assert ob.model, "preset must supply a default model"
+assert ob.label == f"openai:{ob.model}"
+
+gk = make_brain("grok", "grok-4", 4096, api_key="k")
+assert gk._base_url == "https://api.x.ai/v1" and gk.model == "grok-4"
+
+gm = make_brain("gemini", "", 4096, api_key="k")
+assert "generativelanguage.googleapis.com" in gm._base_url
+
+ol = make_brain(
+    "ollama", "", 4096, ollama_url="http://box:11434/", ollama_model="qwen2.5:latest"
+)
+assert ol._base_url == "http://box:11434/v1", "brain reuses the Ollama server, /v1 dialect"
+assert ol.model == "qwen2.5:latest" and ol._api_key == "", "local: router model, no key"
+
+cu = make_brain("custom", "mymodel", 4096, base_url="http://127.0.0.1:1234/v1/")
+assert cu.provider == "custom" and cu._base_url == "http://127.0.0.1:1234/v1"
+
+# fail-fast: every misconfiguration raises a fix-it ValueError
+_saved = {k: os.environ.pop(k, None) for k in ("OPENAI_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY")}
+try:
+    for provider in ("openai", "grok", "gemini"):
+        try:
+            make_brain(provider, "", 4096)
+            raise AssertionError(f"{provider} without key must raise")
+        except ValueError as e:
+            assert "_API_KEY" in str(e), f"error must name the env var: {e}"
+finally:
+    for k, v in _saved.items():
+        if v is not None:
+            os.environ[k] = v
+for bad_call in (
+    lambda: make_brain("custom", "m", 4096),                      # no base_url
+    lambda: make_brain("custom", "", 4096, base_url="http://x"),  # no model
+    lambda: make_brain("ollama", "", 4096),                       # no model anywhere
+    lambda: make_brain("banana", "", 4096),                       # unknown provider
+):
+    try:
+        bad_call()
+        raise AssertionError("misconfiguration must raise ValueError")
+    except ValueError:
+        pass
+
+# OpenAI-compat message shape: single system message, facts ride at its end
+mb = OpenAIChatBrain("openai", "https://api.openai.com/v1", "k", "m", 4096)
+mb.set_system_prompt("PERSONA")
+msgs = mb._build_messages([{"role": "user", "content": "Jay: hi"}], None)
+assert msgs[0] == {"role": "system", "content": "PERSONA"}
+assert msgs[1] == {"role": "user", "content": "Jay: hi"}
+assert mb._build_messages([], "FACTS")[0]["content"] == "PERSONA\n\nFACTS"
+
+# respond() never raises — a dead server maps to the in-character fallback
+async def _dead_brain():
+    b3 = make_brain(
+        "custom", "m", 64, base_url="http://127.0.0.1:9/v1", timeout_seconds=2
+    )
+    b3.set_system_prompt("P")
+    try:
+        return await b3.respond([{"role": "user", "content": "Jay: hi"}])
+    finally:
+        await b3.close()
+
+assert asyncio.run(_dead_brain()) == "can't reach my brain right now, hold on"
+
+# main.build_brain wires config: the ollama brain follows OLLAMA_URL + ROUTER_MODEL
+from bot.main import build_brain
+
+bb = build_brain("ollama")
+assert bb._base_url == config.OLLAMA_URL.rstrip("/") + "/v1"
+assert bb.model == config.ROUTER_MODEL
 
 # 6. Router: verdict parsing is lenient and fails closed
 from bot.router import Decision, Router, parse_decision

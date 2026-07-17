@@ -25,8 +25,20 @@ DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "")
 
 # Optional
 OWNER_ID = int(os.environ.get("OWNER_ID", "0") or "0")
-MODEL = os.environ.get("MODEL", "claude-opus-4-8")
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")  # DEBUG shows router IGNOREs too
+
+# The brain: which AI writes her replies. anthropic (default) | openai |
+# grok | gemini | ollama (local, reuses OLLAMA_URL) | custom (any OpenAI-
+# compatible server via BRAIN_BASE_URL). Keys live in .env: ANTHROPIC_API_KEY,
+# OPENAI_API_KEY, XAI_API_KEY, GEMINI_API_KEY. (!model hot-swaps at runtime;
+# this sets the boot default. Router/extractor stay on Ollama regardless.)
+BRAIN_PROVIDER = os.environ.get("BRAIN_PROVIDER", "anthropic")
+# Empty = the provider's default model. (MODEL is this setting's pre-multi-
+# provider name; still honored for old .env files.)
+BRAIN_MODEL = os.environ.get("BRAIN_MODEL", os.environ.get("MODEL", ""))
+BRAIN_BASE_URL = os.environ.get("BRAIN_BASE_URL", "")  # custom server, or preset endpoint override
+BRAIN_API_KEY = os.environ.get("BRAIN_API_KEY", "")    # key for BRAIN_BASE_URL servers that want one
+BRAIN_TIMEOUT_SECONDS = 120    # generous — local models can be slow to answer
 
 # Which character to boot: persona/<PERSONA>.md. The character's name lives
 # in that file's frontmatter, not here — personas are self-contained.
