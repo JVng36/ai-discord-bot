@@ -99,11 +99,11 @@ In your application's page, click **Bot** in the left sidebar.
 
 ## Part 7 — Install and run
 
-The venv already exists if Claude scaffolded the project; otherwise:
+Run these commands from the root of the checkout. If `.venv` already exists, skip the first command.
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install discord.py anthropic python-dotenv
+.venv\Scripts\python -m pip install -e .
 ```
 
 Start her:

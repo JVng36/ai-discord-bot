@@ -39,11 +39,11 @@ Short version:
      permissions: *View Channels, Send Messages, Read Message History*
 2. **Credentials** — copy `.env.example` to `.env`, fill in `DISCORD_TOKEN`,
    `ANTHROPIC_API_KEY`, and your `OWNER_ID`.
-3. **Install** (venv already created if Claude scaffolded this for you):
+3. **Install** from the root of this checkout. If you already have `.venv`, skip the first command.
 
    ```powershell
    python -m venv .venv
-   .venv\Scripts\python -m pip install discord.py anthropic python-dotenv
+   .venv\Scripts\python -m pip install -e .
    ```
 
 ## Run
